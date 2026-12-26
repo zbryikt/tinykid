@@ -131,6 +131,7 @@ body { background: radial-gradient(ellipse at 30% 20%, var(--desk), var(--desk-2
 .story .who { display: block; font: 500 11px/1 var(--font-body); letter-spacing: .08em; color: var(--muted); margin-bottom: 6px; }
 .note { align-self: center; max-width: 90%; text-align: center; color: var(--muted); font-size: 12px; background: var(--surface);
   padding: 3px 10px; border-radius: 10px; }
+.stamp { align-self: center; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; padding: 6px 0 14px; }
 .delta { align-self: flex-start; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; margin: -4px 0 0 6px; }
 .dots { display: inline-flex; gap: 4px; padding: 6px 2px; vertical-align: middle; }
 .dots i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .35; animation: dot 1.2s ease-in-out infinite; }
@@ -325,21 +326,28 @@ function bubble(cls, who, text = "") {
     t.innerHTML = `<span class="dots" aria-label="輸入中"><i></i><i></i><i></i></span>`;
     t.t0 = performance.now();
   }
-  log.appendChild(d); log.scrollTop = log.scrollHeight;
+  log.appendChild(d); keepStamp(); log.scrollTop = log.scrollHeight;
   return t;
 }
 const WAIT = 1000;
 const pause = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 const waitLeft = (el) => WAIT - (performance.now() - (el.t0 ?? performance.now()));
 async function reveal(el, text) { await pause(waitLeft(el)); el.textContent = text; }  // 固定回應也照樣等
+// 對話最下面一行小灰字：最後一則訊息的時間
+const stamp = Object.assign(document.createElement("div"), { className: "stamp" });
+function keepStamp() { if (stamp.isConnected) log.appendChild(stamp); }
+function updateStamp() {
+  stamp.textContent = "今天 " + new Date().toTimeString().slice(0, 5);
+  log.appendChild(stamp); log.scrollTop = log.scrollHeight;
+}
 function note(text) {
   const d = document.createElement("div"); d.className = "note"; d.textContent = text;
-  log.appendChild(d); log.scrollTop = log.scrollHeight;
+  log.appendChild(d); keepStamp(); log.scrollTop = log.scrollHeight;
 }
 function setBusy(b) {
   busy = b;
   for (const el of [$("say"), $("send"), $("new"), $("tell"), ...$("chips").querySelectorAll("button")]) el.disabled = b;
-  if (!b) $("say").focus();
+  if (!b) { $("say").focus(); if (log.querySelector(".msg")) updateStamp(); }
 }
 
 // 逐字生成並即時顯示；每幾個字讓出一次主執行緒，畫面才不會卡住
@@ -371,7 +379,7 @@ async function generate(logits, stops, max, el) {
 
 function showDelta(delta) {
   const ds = Object.entries(delta).filter(([, v]) => v).map(([k, v]) => k + (v > 0 ? "+" : "") + v).join(" ");
-  if (ds) { const d = document.createElement("div"); d.className = "delta"; d.textContent = ds; log.appendChild(d); }
+  if (ds) { const d = document.createElement("div"); d.className = "delta"; d.textContent = ds; log.appendChild(d); keepStamp(); }
 }
 function startChat() {
   model.reset(); mood.reset(); drawMood(false); inStory = false;
@@ -386,7 +394,7 @@ async function say(text) {
   if (!text || busy) return;
   setBusy(true);
   if (inStory) startChat();
-  bubble("adult", "大人", text);
+  bubble("adult", "大人", text); updateStamp();
   if (emo) { await sayEmo(text); setBusy(false); return; }
   const delta = mood.hear(text);
   drawMood();
