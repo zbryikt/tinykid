@@ -251,8 +251,8 @@ button:focus-visible, input[type=range]:focus-visible { outline: 2px solid var(-
 </div>
 
 <script type="module">
-import { GPT, ADULT, CHILD, STORY, END } from "./model.js";
-import { Mood, DIMS, parseDelta, deltaTag, keywordDelta, guard } from "./emotion.js";
+import { GPT, ADULT, CHILD, STORY, END } from "./model.js?v=4";
+import { Mood, DIMS, parseDelta, deltaTag, keywordDelta, guard } from "./emotion.js?v=4";
 const $ = (id) => document.getElementById(id);
 const log = $("log");
 let model, busy = true, emo = false;  // emo：情緒版模型（詞表有〔〕）
@@ -362,7 +362,9 @@ async function generate(logits, stops, max, el) {
     const id = model.sample(logits, temp);
     if (stops.has(id)) break;
     const ch = model.itos[id];
+    if (model.ids.length >= model.T - 1) await makeRoom(40);  // 回答很長、寫到快滿
     logits = model.step(id);
+    if (n % 3 === 0) await new Promise((r) => setTimeout(r));  // 每 3 個字讓出一次主執行緒
     if (tail !== null || (emo && ch === "〔")) {
       tail = (tail ?? "") + ch;
       if (ch === "〕" || tail.length > 20) break;
@@ -371,7 +373,7 @@ async function generate(logits, stops, max, el) {
     out += ch;
     if (!shown && waitLeft(el) <= 0) { shown = true; el.classList.add("cursor"); }
     if (shown) el.textContent = out;
-    if (n % 3 === 0) { log.scrollTop = log.scrollHeight; await new Promise((r) => setTimeout(r)); }
+    if (n % 3 === 0) log.scrollTop = log.scrollHeight;
   }
   if (!shown) { await pause(waitLeft(el)); el.textContent = out; }
   el.classList.remove("cursor"); $("status").textContent = "線上"; stampTime(el);
@@ -382,11 +384,31 @@ function showDelta(delta) {
   const ds = Object.entries(delta).filter(([, v]) => v).map(([k, v]) => k + (v > 0 ? "+" : "") + v).join(" ");
   if (ds) { const d = document.createElement("div"); d.className = "delta"; d.textContent = ds; log.appendChild(d); }
 }
+// 記憶滿了（512 字）的處理：在每輪開始前、或生成到快滿時，只留開頭的名字標頭＋最近約 TAIL 個字，
+// 從一輪大人說話的開頭接起，分段重讀（不卡畫面）。model.step 裡同步的 reprefill 一次要卡 9 秒以上，盡量不讓它觸發。
+let head = [];
+const TAIL = 192;
+async function makeRoom(need) {
+  if (model.ids.length + need <= model.T) return;
+  $("status").textContent = "想一下…";
+  let tail = model.ids.slice(head.length).slice(-TAIL);
+  const k = tail.indexOf(model.stoi.get(ADULT));
+  if (k > 0) tail = tail.slice(k);
+  model.reset();
+  await model.feedAsync([...head, ...tail]);
+  $("status").textContent = "輸入中…";
+}
+async function feedTurn(str) {  // 每輪的輸入：先騰出空間（多留 80 字給回答），再分段讀進去
+  const ids = model.encode(str);
+  await makeRoom(ids.length + 80);
+  return model.feedAsync(ids);
+}
 function startChat() {
   model.reset(); mood.reset(); drawMood(false); inStory = false;
   const n = emo ? kid() : "小孩";
   $("kidname").textContent = n; $("avatar").textContent = n.slice(-1);
-  if (emo) model.feed(model.encode(`〔名${kid()}${$("kgender").value}〕`));
+  head = emo ? model.encode(`〔名${kid()}${$("kgender").value}〕`) : [];
+  model.feed(head);
 }
 
 let inStory = false;
@@ -402,12 +424,12 @@ async function say(text) {
   showDelta(delta);
   const el = bubble("child", "小孩");
   if (mood.hiding) {  // 規格：怕到 10 就躲起來不說話，等大人安慰
-    model.feed(model.encode(ADULT + text + CHILD + "……"));
+    await feedTurn(ADULT + text + CHILD + "……");
     await reveal(el, "（躲起來了）");
     setBusy(false); return;
   }
   await pause(30);
-  const logits = model.feed(model.encode(ADULT + text + CHILD));
+  const logits = await feedTurn(ADULT + text + CHILD);
   const stops = new Set([ADULT, END, STORY].map((c) => model.stoi.get(c)));
   const out = await generate(logits, stops, 200, el);
   if (!out) el.textContent = "……";
@@ -425,17 +447,17 @@ async function sayEmo(text) {
     delta = keywordDelta(text);
     for (const k in delta) if (delta[k] > 0) delete delta[k];  // 躲起來時只聽得進安慰
     await reveal(el, "（躲起來了）");
-    model.feed(model.encode(ctx + "……" + deltaTag(delta)));
+    await feedTurn(ctx + "……" + deltaTag(delta));
   } else if (g) {  // 嚴重越界：程式回固定的安全回應
     await reveal(el, g.reply); delta = g.delta;
-    model.feed(model.encode(ctx + g.reply + deltaTag(delta)));
+    await feedTurn(ctx + g.reply + deltaTag(delta));
   } else {
     await pause(30);
     const stops = new Set([ADULT, END, STORY].map((c) => model.stoi.get(c)));
-    const { out, tail } = await generate(model.feed(model.encode(ctx)), stops, 200, el);
+    const { out, tail } = await generate(await feedTurn(ctx), stops, 200, el);
     if (!out) el.textContent = "……";
     delta = tail.includes("〕") ? parseDelta(tail) : keywordDelta(text);
-    if (!tail.includes("〕")) model.feed(model.encode(deltaTag(delta)));  // 補上，下一句的上下文才完整
+    if (!tail.includes("〕")) await model.feedAsync(model.encode(deltaTag(delta)));  // 補上，下一句的上下文才完整
   }
   mood.apply(delta); drawMood(); showDelta(delta);
 }
