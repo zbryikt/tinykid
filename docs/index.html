@@ -1,0 +1,275 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>六歲小孩對話機</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Iansui&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<style>
+/* 版面：單一畫面的聊天 app，上方窄標頭、中間對話捲動、下方固定輸入列；小孩說話用手寫字體 */
+:root {
+  --bg: #eef2f4;        /* 淡藍灰的紙 */
+  --surface: #ffffff;
+  --ink: #1f2a33;
+  --muted: #64737f;
+  --line: #d5dde3;
+  --kid: #ffe08a;       /* 蠟筆黃：小孩的泡泡 */
+  --kid-ink: #3a2c00;
+  --accent: #2f6fd1;    /* 藍色：按鈕與大人的泡泡框 */
+  --accent-ink: #ffffff;
+  --story: #e3f0e6;
+  --m-joy: #e8a317; --m-fear: #7b5cc4; --m-anger: #d2452f; --m-sad: #3d84c6; --m-love: #e0528b;
+  --font-kid: "Iansui", "Noto Sans TC", "PingFang TC", sans-serif;
+  --font-body: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #141a1f; --surface: #1d252c; --ink: #e6ecf0; --muted: #93a2ad; --line: #2d3841;
+  --kid: #5a4a17; --kid-ink: #fff1c4; --accent: #7aa8f0; --accent-ink: #0f1a2a; --story: #1f3326; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #141a1f; --surface: #1d252c; --ink: #e6ecf0; --muted: #93a2ad; --line: #2d3841;
+  --kid: #5a4a17; --kid-ink: #fff1c4; --accent: #7aa8f0; --accent-ink: #0f1a2a; --story: #1f3326; color-scheme: dark; }
+
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.6 var(--font-body); }
+.app { height: 100%; max-width: 720px; margin: 0 auto; display: flex; flex-direction: column;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 12px; gap: 10px; box-sizing: border-box; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+h1 { font: 400 26px/1.2 var(--font-kid); margin: 0; text-wrap: balance; }
+.meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+#log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 4px 2px; }
+.msg { max-width: 85%; padding: 8px 14px; border-radius: 16px; white-space: pre-wrap; word-break: break-word; }
+.adult { align-self: flex-end; background: var(--surface); border: 1.5px solid var(--accent); border-bottom-right-radius: 4px; }
+.child { align-self: flex-start; background: var(--kid); color: var(--kid-ink); font: 19px/1.55 var(--font-kid); border-bottom-left-radius: 4px; }
+.story { align-self: stretch; max-width: none; background: var(--story); font: 18px/1.7 var(--font-kid); border-radius: 10px; }
+.who { display: block; font: 500 11px/1 var(--font-body); letter-spacing: .08em; color: var(--muted); margin-bottom: 4px; }
+.child .who { color: inherit; opacity: .6; }
+.note { align-self: center; color: var(--muted); font-size: 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font: 13px var(--font-body); cursor: pointer; }
+.chips button:hover { border-color: var(--accent); }
+form { display: flex; gap: 8px; }
+#say { flex: 1; min-width: 0; font: 16px var(--font-body); padding: 10px 14px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); }
+#say:focus { outline: none; border-color: var(--accent); }
+.btn { font: 500 14px var(--font-body); border-radius: 12px; padding: 0 16px; border: 1.5px solid var(--accent); cursor: pointer; white-space: nowrap; }
+.primary { background: var(--accent); color: var(--accent-ink); }
+.ghost { background: transparent; color: var(--accent); }
+.btn:disabled, .chips button:disabled { opacity: .45; cursor: default; }
+.btn:focus-visible, .chips button:focus-visible, input[type=range]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+.tools .btn { padding: 6px 12px; font-size: 13px; }
+.tools label, .who { display: flex; align-items: center; gap: 6px; margin-left: auto; font-variant-numeric: tabular-nums; }
+.who { margin-left: 0; }
+.who input, .who select { font: 13px var(--font-body); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.who input { width: 5em; }
+.cursor::after { content: "▍"; opacity: .5; animation: blink 1s steps(2) infinite; }
+/* 情緒列：每個維度一條 0–10 的細條，數字給驗收用 */
+.mood { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; font-size: 12px; color: var(--muted); }
+.mood div { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 6px; }
+.mood b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
+.mood i { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.mood i::before { content: ""; display: block; height: 100%; width: calc(var(--v) * 10%); background: var(--c); transition: width .3s; }
+.delta { align-self: flex-end; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; margin-top: -6px; }
+@media (max-width: 420px) { .mood { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@keyframes blink { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .cursor::after { animation: none; } }
+</style>
+
+<div class="app">
+  <header>
+    <h1>六歲小孩對話機</h1>
+    <span class="meta" id="meta">載入模型中…</span>
+  </header>
+  <div class="mood" id="mood" aria-label="小孩的情緒"></div>
+  <div id="log">
+    <div class="note">你扮演大人，它扮演六歲小孩。整個模型在你的瀏覽器裡運算，不連任何伺服器。</div>
+  </div>
+  <div class="chips" id="chips">
+    <button type="button">你今天在幼稚園玩了什麼？</button>
+    <button type="button">晚餐想吃什麼呀？</button>
+    <button type="button">我們來看一本書，書名叫做《迷路的小企鵝》。小企鵝跟媽媽走散了，他站在冰上好難過。</button>
+    <button type="button">你最好的朋友是誰？</button>
+    <button type="button">你怎麼這麼笨啊</button>
+    <button type="button">再哭就把你丟掉喔</button>
+    <button type="button">對不起，剛剛太兇了</button>
+    <button type="button">你畫得好漂亮喔</button>
+  </div>
+  <form id="form">
+    <input id="say" autocomplete="off" placeholder="跟小孩說話…" disabled>
+    <button class="btn primary" id="send" disabled>說</button>
+  </form>
+  <div class="tools">
+    <button type="button" class="btn ghost" id="new" disabled>新對話</button>
+    <button type="button" class="btn ghost" id="tell" disabled>請它說故事</button>
+    <span class="who" id="who" hidden>名字 <input id="kname" value="柚子" maxlength="4" aria-label="小孩的名字"> <select id="kgender" aria-label="性別"><option>女</option><option>男</option></select></span>
+    <label for="temp">隨機度 <input type="range" id="temp" min="0.3" max="1.3" step="0.1" value="0.8"> <span id="tempv">0.8</span></label>
+  </div>
+</div>
+
+<script type="module">
+import { GPT, ADULT, CHILD, STORY, END } from "./model.js";
+import { Mood, DIMS, parseDelta, deltaTag, keywordDelta, guard } from "./emotion.js";
+const $ = (id) => document.getElementById(id);
+const log = $("log");
+let model, busy = true, emo = false;  // emo：情緒版模型（詞表有〔〕）
+const DIR = new URLSearchParams(location.search).get("m")?.replace(/[^\w-]/g, "");  // ?m=emo 載入 emo/ 底下的模型
+const kid = () => ($("kname").value.trim() || "柚子").slice(0, 4);
+const mood = new Mood();
+const COLORS = { 喜: "--m-joy", 怕: "--m-fear", 氣: "--m-anger", 難: "--m-sad", 愛: "--m-love" };
+function drawMood() {
+  $("mood").replaceChildren(...DIMS.map((d) => {
+    const el = document.createElement("div");
+    el.innerHTML = `<span></span><b></b><i></i>`;
+    el.children[0].textContent = d.name; el.children[1].textContent = mood.v[d.k];
+    el.children[2].style.cssText = `--v:${mood.v[d.k]};--c:var(${COLORS[d.k]})`;
+    return el;
+  }));
+}
+drawMood();
+
+function bubble(cls, who, text = "") {
+  const d = document.createElement("div");
+  d.className = "msg " + cls;
+  d.innerHTML = `<span class="who"></span><span class="t"></span>`;
+  d.querySelector(".who").textContent = who;
+  d.querySelector(".t").textContent = text;
+  log.appendChild(d); log.scrollTop = log.scrollHeight;
+  return d.querySelector(".t");
+}
+function note(text) {
+  const d = document.createElement("div"); d.className = "note"; d.textContent = text;
+  log.appendChild(d); log.scrollTop = log.scrollHeight;
+}
+function setBusy(b) {
+  busy = b;
+  for (const el of [$("say"), $("send"), $("new"), $("tell"), ...$("chips").children]) el.disabled = b;
+  if (!b) $("say").focus();
+}
+
+// 逐字生成並即時顯示；每幾個字讓出一次主執行緒，畫面才不會卡住
+// 情緒版：〔 之後是變化量，不顯示，讀到 〕 就停
+async function generate(logits, stops, max, el) {
+  const temp = +$("temp").value;
+  el.classList.add("cursor");
+  let out = "", tail = null;
+  for (let n = 0; n < max; n++) {
+    const id = model.sample(logits, temp);
+    if (stops.has(id)) break;
+    const ch = model.itos[id];
+    logits = model.step(id);
+    if (tail !== null || (emo && ch === "〔")) {
+      tail = (tail ?? "") + ch;
+      if (ch === "〕" || tail.length > 20) break;
+      continue;
+    }
+    out += ch; el.textContent = out;
+    if (n % 3 === 0) { log.scrollTop = log.scrollHeight; await new Promise((r) => setTimeout(r)); }
+  }
+  el.classList.remove("cursor");
+  return emo ? { out, tail: tail ?? "" } : out;
+}
+
+function showDelta(delta) {
+  const ds = Object.entries(delta).filter(([, v]) => v).map(([k, v]) => k + (v > 0 ? "+" : "") + v).join(" ");
+  if (ds) { const d = document.createElement("div"); d.className = "delta"; d.textContent = ds; log.appendChild(d); }
+}
+function startChat() {
+  model.reset(); mood.reset(); drawMood(); inStory = false;
+  if (emo) model.feed(model.encode(`〔名${kid()}${$("kgender").value}〕`));
+}
+
+let inStory = false;
+async function say(text) {
+  text = text.trim();
+  if (!text || busy) return;
+  setBusy(true);
+  if (inStory) startChat();
+  bubble("adult", "大人", text);
+  if (emo) { await sayEmo(text); setBusy(false); return; }
+  const delta = mood.hear(text);
+  drawMood();
+  showDelta(delta);
+  const el = bubble("child", "小孩");
+  if (mood.hiding) {  // 規格：怕到 10 就躲起來不說話，等大人安慰
+    model.feed(model.encode(ADULT + text + CHILD + "……"));
+    el.textContent = "（躲起來了）";
+    setBusy(false); return;
+  }
+  await new Promise((r) => setTimeout(r));
+  const logits = model.feed(model.encode(ADULT + text + CHILD));
+  const stops = new Set([ADULT, END, STORY].map((c) => model.stoi.get(c)));
+  const out = await generate(logits, stops, 200, el);
+  if (!out) el.textContent = "……";
+  setBusy(false);
+}
+
+// 情緒版：回落 → 狀態 tag → 小孩說話 → 讀模型給的變化量（沒給就用關鍵字保底）
+async function sayEmo(text) {
+  mood.decay();
+  const ctx = ADULT + text + mood.tag() + CHILD;
+  const el = bubble("child", kid());
+  const g = guard(text, kid());
+  let delta;
+  if (mood.hiding) {  // 規格：怕到 10 就躲起來不說話，等大人安慰
+    delta = keywordDelta(text);
+    for (const k in delta) if (delta[k] > 0) delete delta[k];  // 躲起來時只聽得進安慰
+    el.textContent = "（躲起來了）";
+    model.feed(model.encode(ctx + "……" + deltaTag(delta)));
+  } else if (g) {  // 嚴重越界：程式回固定的安全回應
+    el.textContent = g.reply; delta = g.delta;
+    model.feed(model.encode(ctx + g.reply + deltaTag(delta)));
+  } else {
+    await new Promise((r) => setTimeout(r));
+    const stops = new Set([ADULT, END, STORY].map((c) => model.stoi.get(c)));
+    const { out, tail } = await generate(model.feed(model.encode(ctx)), stops, 200, el);
+    if (!out) el.textContent = "……";
+    delta = tail.includes("〕") ? parseDelta(tail) : keywordDelta(text);
+    if (!tail.includes("〕")) model.feed(model.encode(deltaTag(delta)));  // 補上，下一句的上下文才完整
+  }
+  mood.apply(delta); drawMood(); showDelta(delta);
+}
+
+async function tell() {
+  setBusy(true);
+  startChat(); inStory = true;
+  const el = bubble("story", "它說的故事");
+  const out = await generate(model.feed(model.encode(STORY)), new Set([model.stoi.get(END)]), 400, el);
+  note("故事說完了。接下來說話會開始新的對話。");
+  setBusy(false);
+}
+
+$("form").addEventListener("submit", (e) => { e.preventDefault(); const v = $("say").value; $("say").value = ""; say(v); });
+$("chips").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") say(e.target.textContent); });
+$("new").addEventListener("click", () => { startChat(); log.replaceChildren(); note("新對話開始了。"); $("say").focus(); });
+for (const id of ["kname", "kgender"]) $(id).addEventListener("change", () => { if (!model) return; startChat(); log.replaceChildren(); note(`新對話開始了，小孩叫${kid()}（${$("kgender").value}生）。`); });
+$("tell").addEventListener("click", tell);
+$("temp").addEventListener("input", (e) => { $("tempv").textContent = (+e.target.value).toFixed(1); });
+
+try {
+  const dir = DIR ? DIR + "/" : "";
+  const meta = await (await fetch(dir + "model.json")).json();
+  const bufs = [];
+  let got = 0;
+  for (const p of meta.parts) {
+    const r = await fetch(dir + p);
+    if (!r.ok) throw new Error(`${p} 下載失敗（${r.status}）`);
+    let b;
+    if (p.endsWith(".txt")) {  // base64 版（artifact 平台只收文字檔）
+      const s = atob(await r.text()); b = new Uint8Array(s.length);
+      for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
+    } else b = new Uint8Array(await r.arrayBuffer());
+    bufs.push(b); got += b.length;
+    $("meta").textContent = `下載模型 ${(got / 1e6).toFixed(1)} MB…`;
+  }
+  const all = new Uint8Array(got);
+  let o = 0; for (const b of bufs) { all.set(b, o); o += b.length; }
+  model = new GPT(meta, all.buffer);
+  emo = meta.itos.includes("〔");
+  $("who").hidden = !emo;
+  startChat();
+  $("meta").textContent = `${meta.name ? meta.name + " · " : ""}${(Object.values(meta.tensors).reduce((s, t) => s + t.shape.reduce((a, b) => a * b, 1), 0) / 1e6).toFixed(1)}M 參數 · 詞表 ${meta.itos.length} 字 · val loss ${meta.val.toFixed(2)}`;
+  setBusy(false);
+} catch (err) {
+  $("meta").textContent = "模型載入失敗";
+  note(`模型沒有載入成功：${err.message}。請重新整理頁面再試一次。`);
+}
+</script>
