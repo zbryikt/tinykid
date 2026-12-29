@@ -252,11 +252,13 @@ button:focus-visible, input[type=range]:focus-visible { outline: 2px solid var(-
 
 <script type="module">
 import { GPT, ADULT, CHILD, STORY, END } from "./model.js?v=4";
+import { GpuGPT } from "./gpu.js?v=1";
 import { Mood, DIMS, parseDelta, deltaTag, keywordDelta, guard } from "./emotion.js?v=4";
 const $ = (id) => document.getElementById(id);
 const log = $("log");
 let model, busy = true, emo = false;  // emo：情緒版模型（詞表有〔〕）
 const DIR = new URLSearchParams(location.search).get("m")?.replace(/[^\w-]/g, "");  // ?m=emo 載入 emo/ 底下的模型
+const BACKEND = new URLSearchParams(location.search).get("b");  // ?b=js 強制用 JS；預設有 WebGPU 就用
 const kid = () => ($("kname").value.trim() || "柚子").slice(0, 4);
 const mood = new Mood();
 const COLORS = { 喜: "--m-joy", 怕: "--m-fear", 氣: "--m-anger", 難: "--m-sad", 愛: "--m-love" };
@@ -363,7 +365,7 @@ async function generate(logits, stops, max, el) {
     if (stops.has(id)) break;
     const ch = model.itos[id];
     if (model.ids.length >= model.T - 1) await makeRoom(40);  // 回答很長、寫到快滿
-    logits = model.step(id);
+    logits = await model.step(id);
     if (n % 3 === 0) await new Promise((r) => setTimeout(r));  // 每 3 個字讓出一次主執行緒
     if (tail !== null || (emo && ch === "〔")) {
       tail = (tail ?? "") + ch;
@@ -403,12 +405,12 @@ async function feedTurn(str) {  // 每輪的輸入：先騰出空間（多留 80
   await makeRoom(ids.length + 80);
   return model.feedAsync(ids);
 }
-function startChat() {
+async function startChat() {
   model.reset(); mood.reset(); drawMood(false); inStory = false;
   const n = emo ? kid() : "小孩";
   $("kidname").textContent = n; $("avatar").textContent = n.slice(-1);
   head = emo ? model.encode(`〔名${kid()}${$("kgender").value}〕`) : [];
-  model.feed(head);
+  await model.feed(head);
 }
 
 let inStory = false;
@@ -416,7 +418,7 @@ async function say(text) {
   text = text.trim();
   if (!text || busy) return;
   setBusy(true);
-  if (inStory) startChat();
+  if (inStory) await startChat();
   bubble("adult", "大人", text);
   if (emo) { await sayEmo(text); setBusy(false); return; }
   const delta = mood.hear(text);
@@ -464,9 +466,9 @@ async function sayEmo(text) {
 
 async function tell() {
   setBusy(true);
-  startChat(); inStory = true;
+  await startChat(); inStory = true;
   const el = bubble("story", "它說的故事");
-  const out = await generate(model.feed(model.encode(STORY)), new Set([model.stoi.get(END)]), 400, el);
+  const out = await generate(await model.feed(model.encode(STORY)), new Set([model.stoi.get(END)]), 400, el);
   note("故事說完了。接下來說話會開始新的對話。");
   setBusy(false);
 }
@@ -486,8 +488,8 @@ $("shade").addEventListener("click", closeSheet);
 // 狀態列的時鐘
 const clock = () => { $("clock").textContent = new Date().toTimeString().slice(0, 5); };
 clock(); setInterval(clock, 20000);
-$("new").addEventListener("click", () => { startChat(); log.replaceChildren(); note("新對話開始了。"); $("say").focus(); });
-for (const id of ["kname", "kgender"]) $(id).addEventListener("change", () => { if (!model) return; startChat(); log.replaceChildren(); note(`新對話開始了，小孩叫${kid()}（${$("kgender").value}生）。`); });
+$("new").addEventListener("click", async () => { if (busy) return; setBusy(true); await startChat(); setBusy(false); log.replaceChildren(); note("新對話開始了。"); $("say").focus(); });
+for (const id of ["kname", "kgender"]) $(id).addEventListener("change", async () => { if (!model || busy) return; setBusy(true); await startChat(); setBusy(false); log.replaceChildren(); note(`新對話開始了，小孩叫${kid()}（${$("kgender").value}生）。`); });
 $("tell").addEventListener("click", tell);
 $("temp").addEventListener("input", (e) => { $("tempv").textContent = (+e.target.value).toFixed(1); });
 
@@ -510,12 +512,17 @@ try {
   }
   const all = new Uint8Array(got);
   let o = 0; for (const b of bufs) { all.set(b, o); o += b.length; }
-  model = new GPT(meta, all.buffer);
+  let backend = "JS";
+  if (BACKEND !== "js" && navigator.gpu) {
+    try { model = await GpuGPT.create(meta, all.buffer); backend = "WebGPU"; }
+    catch (e) { console.warn("WebGPU 不能用，改用 JS：", e); }
+  }
+  model ??= new GPT(meta, all.buffer);
   emo = meta.itos.includes("〔");
   $("who").hidden = !emo;
-  startChat(); $("status").textContent = "線上";
+  await startChat(); $("status").textContent = "線上";
   $("loading").classList.add("done");
-  $("meta").textContent = `${meta.name ? meta.name + " · " : ""}${(Object.values(meta.tensors).reduce((s, t) => s + t.shape.reduce((a, b) => a * b, 1), 0) / 1e6).toFixed(1)}M 參數 · 詞表 ${meta.itos.length} 字 · val loss ${meta.val.toFixed(2)}`;
+  $("meta").textContent = `${meta.name ? meta.name + " · " : ""}${(Object.values(meta.tensors).reduce((s, t) => s + t.shape.reduce((a, b) => a * b, 1), 0) / 1e6).toFixed(1)}M 參數 · 詞表 ${meta.itos.length} 字 · val loss ${meta.val.toFixed(2)} · ${backend}`;
   setBusy(false);
 } catch (err) {
   $("meta").textContent = "模型載入失敗"; $("status").textContent = "離線";

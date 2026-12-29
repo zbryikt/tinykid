@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>推論速度測試</title>
+<style>
+  body { font: 15px/1.6 system-ui, sans-serif; margin: 0; padding: 16px; background: #f6f5f2; color: #222; }
+  pre { white-space: pre-wrap; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
+  button { font: inherit; padding: 6px 14px; }
+</style>
+<h1>推論速度測試</h1>
+<p>比較 JS 與 WebGPU 兩種推論：先檢查兩邊算出來的 logits 是否一致，再各生成 100 個字計時。</p>
+<button id="go">開始</button>
+<pre id="out">按「開始」。</pre>
+<script type="module">
+import { GPT, ADULT, CHILD } from "./model.js";
+import { GpuGPT } from "./gpu.js?v=1";
+const out = document.getElementById("out");
+const say = (s) => { out.textContent += s + "\n"; };
+const DIR = new URLSearchParams(location.search).get("m")?.replace(/[^\w-]/g, "") || ".";
+async function load() {
+  const meta = await (await fetch(DIR + "/model.json")).json();
+  const bufs = await Promise.all(meta.parts.map(async (p) => new Uint8Array(await (await fetch(DIR + "/" + p)).arrayBuffer())));
+  const all = new Uint8Array(bufs.reduce((s, b) => s + b.length, 0));
+  let o = 0; for (const b of bufs) { all.set(b, o); o += b.length; }
+  return { meta, buf: all.buffer };
+}
+const argmax = (a) => { let k = 0; for (let i = 1; i < a.length; i++) if (a[i] > a[k]) k = i; return k; };
+document.getElementById("go").onclick = async () => {
+  out.textContent = "";
+  try {
+    say(`模型 ${DIR}，下載中…`);
+    const { meta, buf } = await load();
+    say(`${navigator.userAgent}`);
+    const js = new GPT(meta, buf);
+    let gpu = null;
+    try { gpu = await GpuGPT.create(meta, buf); say("WebGPU 可用"); } catch (e) { say("WebGPU 不能用：" + e.message); }
+    const prompt = js.encode(`〔名柚子女〕${ADULT}你今天在幼兒園做了什麼？〔喜5怕0氣0難0愛5〕${CHILD}`);
+    let a = js.feed(prompt), b = gpu && await gpu.feed(prompt);
+    if (gpu) {
+      // 逐字比對：兩邊都用 JS 的 argmax 往下走 30 個字
+      let worst = 0, same = 0;
+      for (let n = 0; n < 30; n++) {
+        let d = 0; for (let i = 0; i < a.length; i++) d = Math.max(d, Math.abs(a[i] - b[i]));
+        worst = Math.max(worst, d); const id = argmax(a); if (argmax(b) === id) same++;
+        a = js.step(id); b = await gpu.step(id);
+      }
+      say(`logits 最大差 ${worst.toExponential(2)}，30 個字裡 argmax 相同 ${same} 個`);
+    }
+    for (const [name, m] of [["JS", js], ["WebGPU", gpu]]) {
+      if (!m) continue;
+      m.reset();
+      let lg = await m.feed(prompt);
+      const t0 = performance.now(), ids = [];
+      for (let n = 0; n < 100; n++) { const id = m.sample(lg, 0.8, 40); ids.push(id); lg = await m.step(id); }
+      const ms = (performance.now() - t0) / 100;
+      say(`${name}：${ms.toFixed(1)} ms/字（${(1000 / ms).toFixed(0)} 字/秒）\n  ${m.decode(ids).slice(0, 60)}`);
+      await new Promise((r) => setTimeout(r));
+    }
+    say("完成");
+  } catch (e) { say("錯誤：" + e.message + "\n" + e.stack); }
+};
+</script>
