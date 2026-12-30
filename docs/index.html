@@ -259,6 +259,9 @@ const log = $("log");
 let model, busy = true, emo = false;  // emo：情緒版模型（詞表有〔〕）
 const DIR = new URLSearchParams(location.search).get("m")?.replace(/[^\w-]/g, "");  // ?m=emo 載入 emo/ 底下的模型
 const BACKEND = new URLSearchParams(location.search).get("b");  // ?b=js 強制用 JS；預設有 WebGPU 就用
+// ?seed=N 固定亂數（錄示範影片時用，同一個 seed 每次講一樣的話）
+const SEED = new URLSearchParams(location.search).get("seed");
+if (SEED !== null) { let t = +SEED >>> 0; Math.random = () => { t = (t + 0x6D2B79F5) >>> 0; let r = Math.imul(t ^ (t >>> 15), 1 | t); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
 const kid = () => ($("kname").value.trim() || "柚子").slice(0, 4);
 const mood = new Mood();
 const COLORS = { 喜: "--m-joy", 怕: "--m-fear", 氣: "--m-anger", 難: "--m-sad", 愛: "--m-love" };
@@ -365,7 +368,9 @@ async function generate(logits, stops, max, el) {
     if (stops.has(id)) break;
     const ch = model.itos[id];
     if (model.ids.length >= model.T - 1) await makeRoom(40);  // 回答很長、寫到快滿
+    const t = performance.now();
     logits = await model.step(id);
+    speed.ms += performance.now() - t; speed.n++;
     if (n % 3 === 0) await new Promise((r) => setTimeout(r));  // 每 3 個字讓出一次主執行緒
     if (tail !== null || (emo && ch === "〔")) {
       tail = (tail ?? "") + ch;
@@ -379,7 +384,17 @@ async function generate(logits, stops, max, el) {
   }
   if (!shown) { await pause(waitLeft(el)); el.textContent = out; }
   el.classList.remove("cursor"); $("status").textContent = "線上"; stampTime(el);
+  showSpeed();
   return emo ? { out, tail: tail ?? "" } : out;
+}
+
+// 速度：只算 model.step 本身（不含讓出主執行緒、等待動畫），累計整段對話
+const speed = { ms: 0, n: 0 };
+let metaText = "";
+function showSpeed() {
+  if (!speed.n) return;
+  const ms = speed.ms / speed.n;
+  $("meta").textContent = `${metaText} · ${(1000 / ms).toFixed(0)} 字/秒（每字 ${ms.toFixed(1)} ms，共 ${speed.n} 字）`;
 }
 
 function showDelta(delta) {
@@ -493,6 +508,22 @@ for (const id of ["kname", "kgender"]) $(id).addEventListener("change", async ()
 $("tell").addEventListener("click", tell);
 $("temp").addEventListener("input", (e) => { $("tempv").textContent = (+e.target.value).toFixed(1); });
 
+// ?demo=1：自動打字、送出的示範對話；?demo=第一句|第二句 自訂句子。window.demoDone 變 true 表示演完
+const DEMO = new URLSearchParams(location.search).get("demo");
+async function demo() {
+  const lines = DEMO && DEMO !== "1" ? DEMO.split("|") : ["你今天在幼兒園做了什麼？", "你知道什麼是通貨膨脹嗎？"];
+  for (const line of lines) {
+    for (let i = 1; i <= line.length; i++) { $("say").value = line.slice(0, i); await pause(90); }
+    await pause(300);
+    $("form").requestSubmit();
+    await pause(50);
+    while (busy) await pause(50);
+    log.scrollTop = log.scrollHeight;  // 情緒變化那行是最後才加的
+    await pause(700);
+  }
+  window.demoDone = true;
+}
+
 try {
   const dir = DIR ? DIR + "/" : "";
   const meta = await (await fetch(dir + "model.json")).json();
@@ -522,8 +553,9 @@ try {
   $("who").hidden = !emo;
   await startChat(); $("status").textContent = "線上";
   $("loading").classList.add("done");
-  $("meta").textContent = `${meta.name ? meta.name + " · " : ""}${(Object.values(meta.tensors).reduce((s, t) => s + t.shape.reduce((a, b) => a * b, 1), 0) / 1e6).toFixed(1)}M 參數 · 詞表 ${meta.itos.length} 字 · val loss ${meta.val.toFixed(2)} · ${backend}`;
+  metaText = $("meta").textContent = `${meta.name ? meta.name + " · " : ""}${(Object.values(meta.tensors).reduce((s, t) => s + t.shape.reduce((a, b) => a * b, 1), 0) / 1e6).toFixed(1)}M 參數 · 詞表 ${meta.itos.length} 字 · val loss ${meta.val.toFixed(2)} · ${backend}`;
   setBusy(false);
+  if (DEMO !== null) setTimeout(demo, 1000);
 } catch (err) {
   $("meta").textContent = "模型載入失敗"; $("status").textContent = "離線";
   $("loading").classList.add("fail"); $("loadtxt").textContent = "模型載入失敗，請重新整理再試一次";
